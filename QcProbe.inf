@@ -1,0 +1,81 @@
+;
+; QcProbe.inf - Windows 10 WDI Wi-Fi driver for the Qualcomm WCN785x (NCM865) Wi-Fi function.
+; Registers with Microsoft's WDI framework (WdiWiFi.sys) so Windows treats the adapter as Wi-Fi.
+; Binds only to PCI\VEN_17CB&DEV_1107. Bluetooth is a separate USB device and is untouched.
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = %ProviderName%
+CatalogFile = QcProbe.cat
+DriverVer = 12/10/2026,13.8.5.830
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+QcProbe.sys = 1,,
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+[Manufacturer]
+%ProviderName% = QcProbe, NTamd64.10.0...19041
+
+[QcProbe.NTamd64.10.0...19041]
+%DeviceDesc% = QcProbe_Device, PCI\VEN_17CB&DEV_1107
+
+[QcProbe_Device.NT]
+Include         = netvwifibus.inf
+Needs           = VWiFiBus.CopyFiles
+Characteristics = 0x84          ; NCF_PHYSICAL | NCF_HAS_UI
+BusType         = 5             ; PCIBus
+AddReg          = QcProbe_AddReg
+CopyFiles       = QcProbe_CopyFiles
+*IfType            = 71         ; IF_TYPE_IEEE80211
+*MediaType         = 16         ; NdisMediumNative802_11
+*PhysicalMediaType = 9          ; NdisPhysicalMediumNative802_11
+
+[QcProbe_AddReg]
+HKR, Ndi,            Service,    0, "QcProbe"
+HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces, LowerRange, 0, "wlan,ethernet,vwifi"
+
+[QcProbe_CopyFiles]
+QcProbe.sys
+
+[QcProbe_Device.NT.Services]
+AddService = QcProbe, 0x00000002, QcProbe_Service
+Include    = netvwifibus.inf
+Needs      = VWiFiBus.Services
+
+[QcProbe_Device.NT.HW]
+Include = netvwifibus.inf
+Needs   = VWiFiBus.PnPFilterRegistration.HW
+
+[QcProbe_Service]
+DisplayName    = %ServiceDesc%
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 3               ; SERVICE_DEMAND_START
+ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
+ServiceBinary  = %13%\QcProbe.sys
+LoadOrderGroup = NDIS
+
+[QcProbe_Device.NT.Wdf]
+KmdfService = QcProbe, QcProbe_wdfsect
+
+[QcProbe_wdfsect]
+KmdfLibraryVersion = 1.15
+
+[Strings]
+ProviderName = "QcProbe"
+DiskName     = "QcProbe Install Disk"
+DeviceDesc   = "QcProbe Wi-Fi - Qualcomm WCN785x (WDI)"
+ServiceDesc  = "QcProbe Wi-Fi Service"
+
