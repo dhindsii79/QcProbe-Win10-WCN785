@@ -10,7 +10,7 @@ Class       = Net
 ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
 Provider    = %ProviderName%
 CatalogFile = QcProbe.cat
-DriverVer = 12/10/2026,13.8.5.830
+DriverVer = 12/10/2026,20.22.52.930
 PnpLockdown = 1
 
 [DestinationDirs]

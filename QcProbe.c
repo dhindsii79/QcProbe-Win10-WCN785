@@ -216,7 +216,7 @@ typedef struct _DEVICE_CONTEXT {
     /* Phase 3b */
     ULONG   SvcBm[32], SvcExtBm[4], SvcExt2Bm[16];
     ULONG   NumRfChains, TargetCapFlags;
-    BOOLEAN Ext2Ready, WmiReady;
+    BOOLEAN Ext2Ready, WmiReady, MhiSysErr;      /* MhiSysErr: firmware reported SYS_ERR (crashed) */
     UCHAR   MacAddr[6];
     /* Phase 3c */
     QC_SRNG Dp[24];
@@ -868,6 +868,7 @@ static ULONG QcProcessEvRing(_In_ PDEVICE_CONTEXT Ctx, _In_ ULONG ring, _In_ ULO
         ULONG hi = (e->Dw0 >> 24) & 0xFF;
         if (type == 0x20) {
             QcLog("t+%5lu ms: ev%lu[%lu] STATE_CHANGE -> %s", tMs, ring, Ctx->EvLocalRp[ring], QcMhiStateStr(hi));
+            if (hi == 0xFF) Ctx->MhiSysErr = TRUE;
         } else if (type == 0x40) {
             QcLog("t+%5lu ms: ev%lu[%lu] EE -> %s", tMs, ring, Ctx->EvLocalRp[ring], QcEeStr(hi));
         } else if (type == 0x21) {
@@ -1292,6 +1293,7 @@ static BOOLEAN QcQmiTxn(_In_ PDEVICE_CONTEXT Ctx, _In_ USHORT msgId, _In_ ULONG 
     while (QcNowMs() - t0 < timeoutMs) {
         QcPollEvents(Ctx, t0);
         if (Ctx->QmiRespReady && Ctx->QmiRespTxn == txn && (LONG)(Ctx->Ch20Done - doneTarget) >= 0) break;
+        if (Ctx->MhiSysErr) { QcLog("%s (msg 0x%04X txn %u): firmware crashed (SYS_ERR) - giving up", name, msgId, txn); return FALSE; }
         QcSleepMs(2);
     }
     if (!(Ctx->QmiRespReady && Ctx->QmiRespTxn == txn)) {
@@ -5249,7 +5251,25 @@ static VOID QcFreeAdapter(_In_ PDEVICE_CONTEXT Ctx)
 
 /* ---------- WDI hardware entry points (called from QcWdi.cpp) ---------- */
 
+static NDIS_STATUS QcWdiHwOpenOnce(_In_ NDIS_HANDLE MiniportHandle, _In_ PVOID WdiAdapter, _In_ PNDIS_MINIPORT_INIT_PARAMETERS InitParams, _Out_ PVOID *HwCtx);
+
+/* The firmware occasionally crashes (MHI SYS_ERR) during QMI memory setup on a restart. A full chip reset and a
+   second boot clears it - the same thing a manual disable/enable does. Up to 3 attempts, each from a clean adapter. */
 NDIS_STATUS QcWdiHwOpen(_In_ NDIS_HANDLE MiniportHandle, _In_ PVOID WdiAdapter, _In_ PNDIS_MINIPORT_INIT_PARAMETERS InitParams, _Out_ PVOID *HwCtx)
+{
+    NDIS_STATUS ns = NDIS_STATUS_DEVICE_FAILED;
+    ULONG attempt;
+    for (attempt = 1; attempt <= 3; attempt++) {
+        ns = QcWdiHwOpenOnce(MiniportHandle, WdiAdapter, InitParams, HwCtx);
+        if (ns != NDIS_STATUS_DEVICE_FAILED) break;
+        QcLog("OpenAdapter attempt %lu failed: firmware did not start%s", attempt, attempt < 3 ? " - resetting and retrying" : " - giving up");
+        if (attempt < 3) QcSleepMs(500);
+    }
+    if (ns == NDIS_STATUS_SUCCESS && attempt > 1) QcLog("RESULT: firmware started on attempt %lu", attempt);
+    return ns;
+}
+
+static NDIS_STATUS QcWdiHwOpenOnce(_In_ NDIS_HANDLE MiniportHandle, _In_ PVOID WdiAdapter, _In_ PNDIS_MINIPORT_INIT_PARAMETERS InitParams, _Out_ PVOID *HwCtx)
 {
     PDEVICE_OBJECT pdo = NULL, fdo = NULL, next = NULL;
     WDF_OBJECT_ATTRIBUTES attrs;
@@ -5261,7 +5281,7 @@ NDIS_STATUS QcWdiHwOpen(_In_ NDIS_HANDLE MiniportHandle, _In_ PVOID WdiAdapter, 
     HANDLE th;
 
     *HwCtx = NULL;
-    QcLog("---- QcProbe v0.24.2 (WDI Wi-Fi adapter: connect, keys, data path) OpenAdapter ----");
+    QcLog("---- QcProbe v0.24.3 (WDI Wi-Fi adapter: connect, keys, data path) OpenAdapter ----");
     NdisMGetDeviceProperty(MiniportHandle, &pdo, &fdo, &next, NULL, NULL);
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, DEVICE_CONTEXT);
     st = WdfDeviceMiniportCreate(g_QcWdfDriver, &attrs, fdo, next, pdo, &dev);
@@ -5869,7 +5889,7 @@ NTSTATUS DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING Regi
     NTSTATUS status;
     NDIS_STATUS ns;
 
-    QcLog("---- QcProbe v0.24.2 DriverEntry (%s, KMDF %u.%u) ----", QC_WDI ? "WDI Wi-Fi miniport" : "NDIS 6.20 Ethernet miniport", 1, 15);
+    QcLog("---- QcProbe v0.24.3 DriverEntry (%s, KMDF %u.%u) ----", QC_WDI ? "WDI Wi-Fi miniport" : "NDIS 6.20 Ethernet miniport", 1, 15);
     QcReportShutdownMark();
     WDF_DRIVER_CONFIG_INIT(&config, WDF_NO_EVENT_CALLBACK);
     config.DriverInitFlags |= WdfDriverInitNoDispatchOverride;
